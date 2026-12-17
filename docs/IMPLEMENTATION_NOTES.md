@@ -105,3 +105,17 @@ legacy `ageHalfLifeDays` 未改公式（真实半衰期 = 14·ln2 ≈ 9.7 天）
   - VIP 期加一路 `CREATED_DATE DESC` 搜索（最新发布的非 free 种）。
   - 慢车清理 `stalledDownloadPurgeHours`（默认 0 = 关闭）：pt-watcher 添加的种子入场超过 N 小时仍未下完，且 N 小时内 qBittorrent 没见过完整副本（`seen_complete`），连同数据删除，事件 `stalled_purged`。
 - **部署注意。** 新键在旧配置 JSON 里缺失时取默认值，所以 `minSeeders=1`、`vipMaxTorrentAgeHours=72`、`rankAgeHalfLifeHours=24` 升级后立即生效；慢车清理需要显式打开。
+
+## 10. 大包规则：限量蹭首发热度，过了就删（2026-12-17）
+
+盒子（5 TB 网络盘）上的观察：此前进来的 40 GB 以上的包都是 VIP 期按下载者数选中的多年老合集，上传只有下载量的
+0.07–0.08 倍（5–15 GB 的新种是 0.85 倍）；而站点上刚发布的限时 free 蓝光/成人大包（30–300 GB）在发布后
+0–3 小时常有 100–300 个下载者，6–24 小时中位数降到约 20。原有的清理只在空间不足时触发，大包下完后会一直占着空间和读写。
+
+- `bigPackMinGB`（默认 0 = 关闭整组）：体积达到门槛的候选按大包处理。家里实例不受影响。
+- 入场：`bigPackMinLeechers` / `bigPackMinSeeders` 额外下限；在手（下载中 + 做种中）的受管大包个数 `bigPackMaxActive`、
+  总体积 `bigPackMaxTotalGB` 有上限，超出的记 `deferred`（`big_pack_cap`），不标记 seen，名额空出后可再入场。
+- 删种（freeGuard 每轮）：只看已下完的受管大包。上传 ≥ 体积 × `bigPackUploadCapRatio`（M-Team 对盒子 IP 在发布
+  72 小时内最多计 3 倍）→ 删；做种满 `bigPackMaxSeedHours` → 删；做种满 `bigPackEvictAfterHours` 后，用至少
+  `bigPackEvictWindowHours` 之前的种子快照差分出的平均上传 < `bigPackEvictMinUpMBps` → 删。没有够老的快照时不按速率判。
+  事件 `big_pack_evicted`。

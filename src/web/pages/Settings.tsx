@@ -140,6 +140,21 @@ const GROUPS: { title: string; fields: FieldDef[]; test?: "mteam" | "qbit" }[] =
     ],
   },
   {
+    title: "大包（盒子蹭热门大包：限量入场、过了热度就删；门槛 0 = 关闭整组）",
+    fields: [
+      { key: "bigPackMinGB", label: "大包门槛（GB，体积 ≥ 此值按大包处理；0 = 关闭大包规则）", type: "number" },
+      { key: "bigPackMinLeechers", label: "大包入场：下载者数下限", type: "number" },
+      { key: "bigPackMinSeeders", label: "大包入场：做种者数下限", type: "number" },
+      { key: "bigPackMaxActive", label: "同时在手大包个数上限（下载中 + 做种中，0 = 不限）", type: "number" },
+      { key: "bigPackMaxTotalGB", label: "同时在手大包总体积上限（GB，0 = 不限）", type: "number" },
+      { key: "bigPackEvictAfterHours", label: "下完后至少做种（小时），之后才按速率删", type: "number" },
+      { key: "bigPackEvictMinUpMBps", label: "速率下限（MB/s）：窗口平均上传低于此值即删除（0 = 不按速率删）", type: "number" },
+      { key: "bigPackEvictWindowHours", label: "速率窗口（小时）", type: "number" },
+      { key: "bigPackMaxSeedHours", label: "最长做种（小时，0 = 不限）", type: "number" },
+      { key: "bigPackUploadCapRatio", label: "上传达到体积 N 倍即删（M-Team 盒子 72h 内最多计 3 倍；0 = 不限）", type: "number" },
+    ],
+  },
+  {
     title: "空间清理（阈值触发、零预留：仅实测剩余空间低于阈值时清理）",
     fields: [
       { key: "cleanEnabled", label: "启用自动清理", type: "boolean" },

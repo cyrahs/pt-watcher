@@ -21,6 +21,8 @@ export interface QbitTorrentInfo {
   content_path?: string;
   /** 最后一次在种子群里看到完整副本的时间（unix 秒；从未见过为 0 或负数） */
   seen_complete?: number;
+  /** 下载完成时间（unix 秒；未完成为 0 或负数） */
+  completion_on?: number;
 }
 
 export interface QbitCredentials {

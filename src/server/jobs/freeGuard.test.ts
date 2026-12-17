@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { noDataPurgeDue, stalledPurgeDue } from "./freeGuard";
+import { bigPackEvictReason, noDataPurgeDue, stalledPurgeDue } from "./freeGuard";
 
 const H = 3600_000;
 const NOW = Date.parse("2026-09-27T12:00:00Z");
@@ -48,5 +48,50 @@ describe("stalledPurgeDue", () => {
     expect(stalledPurgeDue({ ...row, addedByWatcher: false }, { progress: 0, seen_complete: 0 }, NOW, 6)).toBe(false);
     expect(stalledPurgeDue(row, { progress: 0, seen_complete: 0 }, NOW, 0)).toBe(false);
     expect(stalledPurgeDue(row, undefined, NOW, 6)).toBe(false);
+  });
+});
+
+describe("bigPackEvictReason", () => {
+  const S = {
+    bigPackEvictAfterHours: 6,
+    bigPackEvictMinUpMBps: 1,
+    bigPackMaxSeedHours: 48,
+    bigPackUploadCapRatio: 3,
+  };
+  const size = 50e9;
+  const done = (hoursAgo: number) => (NOW - hoursAgo * H) / 1000;
+
+  test("未完成（completion_on <= 0）不删", () => {
+    expect(bigPackEvictReason({ sizeBytes: size, uploaded: 999e9, completionOn: 0 }, 0, NOW, S)).toBeNull();
+  });
+
+  test("上传达到体积 3 倍 → upload_cap（优先于其他条件）", () => {
+    expect(bigPackEvictReason({ sizeBytes: size, uploaded: 150e9, completionOn: done(1) }, 50e6, NOW, S)).toBe(
+      "upload_cap",
+    );
+  });
+
+  test("做种满 48 小时 → max_seed", () => {
+    expect(bigPackEvictReason({ sizeBytes: size, uploaded: 10e9, completionOn: done(48) }, 5e6, NOW, S)).toBe(
+      "max_seed",
+    );
+  });
+
+  test("做种满 6 小时且窗口速率低于 1 MB/s → slow", () => {
+    expect(bigPackEvictReason({ sizeBytes: size, uploaded: 10e9, completionOn: done(7) }, 0.5e6, NOW, S)).toBe("slow");
+  });
+
+  test("做种不足 6 小时，速率再低也不删", () => {
+    expect(bigPackEvictReason({ sizeBytes: size, uploaded: 10e9, completionOn: done(5) }, 0, NOW, S)).toBeNull();
+  });
+
+  test("还没有够老的快照（速率未知）不按速率删", () => {
+    expect(bigPackEvictReason({ sizeBytes: size, uploaded: 10e9, completionOn: done(7) }, null, NOW, S)).toBeNull();
+  });
+
+  test("速率够高保留；各项 0 = 关闭", () => {
+    expect(bigPackEvictReason({ sizeBytes: size, uploaded: 10e9, completionOn: done(7) }, 2e6, NOW, S)).toBeNull();
+    const off = { bigPackEvictAfterHours: 0, bigPackEvictMinUpMBps: 0, bigPackMaxSeedHours: 0, bigPackUploadCapRatio: 0 };
+    expect(bigPackEvictReason({ sizeBytes: size, uploaded: 999e9, completionOn: done(100) }, 0, NOW, off)).toBeNull();
   });
 });
