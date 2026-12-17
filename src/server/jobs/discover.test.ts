@@ -50,7 +50,40 @@ describe("passesFilters", () => {
   });
 });
 
+describe("passesFilters：做种者与发布年龄（盒子刷流选种）", () => {
+  const H = 3600_000;
+  test("做种者少于 minSeeders 被过滤；不配置时不过滤", () => {
+    const dead = torrent({ seeders: 0, leechers: 120 });
+    expect(passesFilters(dead, { ...base, minSeeders: 1 }, NOW).ok).toBe(false);
+    expect(passesFilters(dead, base, NOW).ok).toBe(true);
+    expect(passesFilters(torrent({ seeders: 1 }), { ...base, minSeeders: 1 }, NOW).ok).toBe(true);
+  });
+
+  test("VIP 非 free 老种按 vipMaxTorrentAgeHours 过滤，站点 free 不受影响", () => {
+    const old = new Date(NOW - 5 * 365 * 24 * H);
+    const s = { ...base, vipMaxTorrentAgeHours: 72 };
+    expect(passesFilters(torrent({ vipOnly: true, createdAt: old }), s, NOW).ok).toBe(false);
+    expect(passesFilters(torrent({ vipOnly: true, createdAt: new Date(NOW - 2 * H) }), s, NOW).ok).toBe(true);
+    expect(passesFilters(torrent({ createdAt: old }), s, NOW).ok).toBe(true);
+  });
+
+  test("maxTorrentAgeHours 对全部候选生效；发布时间未知不过滤", () => {
+    const s = { ...base, maxTorrentAgeHours: 48 };
+    expect(passesFilters(torrent({ createdAt: new Date(NOW - 49 * H) }), s, NOW).ok).toBe(false);
+    expect(passesFilters(torrent({ createdAt: new Date(NOW - 47 * H) }), s, NOW).ok).toBe(true);
+    expect(passesFilters(torrent({ createdAt: null }), s, NOW).ok).toBe(true);
+  });
+});
+
 describe("rankCandidates", () => {
+  test("新鲜度：同样需求下新种排在老种之前；半衰期 0 时不看年龄", () => {
+    const H = 3600_000;
+    const fresh = torrent({ torrentId: "fresh", leechers: 30, seeders: 3, createdAt: new Date(NOW - 1 * H) });
+    const old = torrent({ torrentId: "old", leechers: 60, seeders: 1, createdAt: new Date(NOW - 200 * H) });
+    expect(rankCandidates([old, fresh], NOW, 24).map((t) => t.torrentId)).toEqual(["fresh", "old"]);
+    expect(rankCandidates([fresh, old], NOW, 0).map((t) => t.torrentId)).toEqual(["old", "fresh"]);
+  });
+
   test("需求为主：高需求排在低需求之前，即使低需求的 deadline 更紧", () => {
     const hot = torrent({ torrentId: "hot", leechers: 50, seeders: 2, freeEndTime: new Date(NOW + 72 * 3600_000) });
     const cold = torrent({ torrentId: "cold", leechers: 1, seeders: 100, freeEndTime: new Date(NOW + 25 * 3600_000) });

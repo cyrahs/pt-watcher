@@ -135,6 +135,66 @@ export async function freeGuard(): Promise<void> {
   }
 
   await purgeNoData(s, Date.now());
+  await purgeStalled(s, Date.now());
+}
+
+/**
+ * 「慢车」判定：入场超过 purgeHours 仍未下完，且最近 purgeHours 内种子群里没出现过完整副本。
+ * 只看 pt-watcher 自己添加的、仍在下载的种子；purgeHours = 0 关闭。
+ */
+export function stalledPurgeDue(
+  row: { state: string; addedByWatcher: boolean; addedAt: Date },
+  q: { progress: number; seen_complete?: number } | undefined,
+  now: number,
+  purgeHours: number,
+): boolean {
+  if (purgeHours <= 0 || !q || row.state !== "downloading" || !row.addedByWatcher) return false;
+  if (q.progress >= 1) return false;
+  const windowMs = purgeHours * 3600 * 1000;
+  if (now - row.addedAt.getTime() < windowMs) return false;
+  const seen = (q.seen_complete ?? 0) * 1000;
+  return seen <= 0 || now - seen >= windowMs;
+}
+
+/** 删除长期凑不齐完整副本的下载中种子（连同数据），腾出连接和下载槽给新种 */
+async function purgeStalled(s: Settings, now: number): Promise<void> {
+  if (s.stalledDownloadPurgeHours <= 0) return;
+  const rows = await db
+    .select()
+    .from(schema.torrents)
+    .where(and(eq(schema.torrents.state, "downloading"), eq(schema.torrents.addedByWatcher, true)));
+  const old = rows.filter((r) => now - r.addedAt.getTime() >= s.stalledDownloadPurgeHours * 3600 * 1000);
+  if (old.length === 0) return;
+  const info = new Map((await qbit.torrentsInfo({ hashes: old.map((r) => r.infoHash) })).map((q) => [q.hash, q]));
+  for (const row of old) {
+    const q = info.get(row.infoHash);
+    if (!stalledPurgeDue(row, q, now, s.stalledDownloadPurgeHours)) continue;
+    try {
+      await qbit.deleteTorrents([row.infoHash], true);
+    } catch (e) {
+      await logEvent("free_guard_error", `删除慢车种子失败: ${row.name}: ${String(e)}`, { torrentRef: row.infoHash });
+      continue;
+    }
+    await db
+      .update(schema.torrents)
+      .set({ state: "deleted_by_cleanup", deletedAt: new Date(now) })
+      .where(eq(schema.torrents.id, row.id));
+    const hours = (now - row.addedAt.getTime()) / 3600000;
+    await logEvent(
+      "stalled_purged",
+      `入场 ${hours.toFixed(0)} 小时仍未下完，且 ${s.stalledDownloadPurgeHours} 小时内种子群没有完整副本，已删除: ${row.name}`,
+      {
+        torrentRef: row.infoHash,
+        payload: {
+          sizeBytes: row.sizeBytes,
+          progress: q?.progress ?? row.progress,
+          totalUploadedBytes: row.totalUploadedBytes,
+          hoursSinceAdded: Math.round(hours),
+          seenComplete: q?.seen_complete && q.seen_complete > 0 ? new Date(q.seen_complete * 1000).toISOString() : null,
+        },
+      },
+    );
+  }
 }
 
 /**

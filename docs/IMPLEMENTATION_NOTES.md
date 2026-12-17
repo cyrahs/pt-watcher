@@ -92,3 +92,16 @@ legacy `ageHalfLifeDays` 未改公式（真实半衰期 = 14·ln2 ≈ 9.7 天）
   预算 = (实测剩余 + 待到账释放 − 阈值) − 进行中下载的剩余写入 + 保护期外种子可释放量。
   体积 ≤ 剩余预算的候选按名次入场并扣减预算；放不下的记为 `deferred`（原因 `capacity: …`），不标记 seen，下一轮重新评估，后面体积更小的仍可入场；推迟的不占 `maxAddPerRun` 名额。有推迟时每轮记一条 `discover_deferred` 事件（payload.reason = "capacity"，含预算各项）。
 - **仍不做的。** 不预留空间、不按候选体积提前清理；实际腾空间仍由 diskGuard 按缺口执行。
+
+## 9. 盒子刷流选种：做种者、发布年龄、慢车清理（2026-12-17）
+
+- **现象。** VPS（Hetzner，1 Gbps）上 VIP 期开跑 45 分钟：50 个种子，上传累计 0.13 GB。入场的 VIP 非 free 种多是 2012–2023 年的老种：站点显示 1 个做种、100+ 下载者，qBittorrent 里连不上那个做种者、可用度 0.2–0.6——整个种子群凑不齐一份完整副本，大家卡在同样缺的分片上，我们手里的分片别人也都有，所以既下不完也传不出。
+- **原因。** ① VIP 期额外搜索只按下载者数排序（`LEECHERS DESC`），头部几乎全是死种；② 入场排序 `log1p(leechers/(seeders+1))` 在 seeders = 0/1 时最大，系统性偏向死种；③ 不看发布时间，而上传强烈前置（§7：每 GB 每小时 0–6h 18 MB → 3 天以上 < 0.1 MB）。
+- **公开做法。** 盒子刷流工具（Vertex、nas-tools / MoviePilot 刷流、ptool 等）的共同点：只追新种（发布后几十分钟到几小时）；要求有做种者、限制做种数上限与下载者下限；删种看「做种 N 小时后上传速度低于阈值」「下载 N 小时进度/速度过低（慢车）」「free 到期未完成」。
+- **改动。**
+  - 候选带上站点发布时间（M-Team `createdDate`，UTC+8）。
+  - 新过滤：`minSeeders`（默认 1）、`maxTorrentAgeHours`（默认 0 = 不限）、`vipMaxTorrentAgeHours`（VIP 非 free 候选，默认 72）。
+  - 排序：需求分 × 新鲜度 `0.5^(发布小时数 / rankAgeHalfLifeHours)`（默认 24；0 = 旧行为）。
+  - VIP 期加一路 `CREATED_DATE DESC` 搜索（最新发布的非 free 种）。
+  - 慢车清理 `stalledDownloadPurgeHours`（默认 0 = 关闭）：pt-watcher 添加的种子入场超过 N 小时仍未下完，且 N 小时内 qBittorrent 没见过完整副本（`seen_complete`），连同数据删除，事件 `stalled_purged`。
+- **部署注意。** 新键在旧配置 JSON 里缺失时取默认值，所以 `minSeeders=1`、`vipMaxTorrentAgeHours=72`、`rankAgeHalfLifeHours=24` 升级后立即生效；慢车清理需要显式打开。

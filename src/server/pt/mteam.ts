@@ -53,6 +53,7 @@ interface MtStatus {
 interface MtTorrent {
   id: string | number;
   name?: string;
+  createdDate?: string | null;
   size?: string | number;
   category?: string | number;
   status?: MtStatus;
@@ -194,6 +195,7 @@ export class MTeamAdapter implements PtAdapter {
       leechers: Number(t.status?.leechers ?? 0),
       snatched: Number(t.status?.timesCompleted ?? 0),
       category: t.category != null ? String(t.category) : undefined,
+      createdAt: parseMtTime(t.createdDate),
     };
   }
 
@@ -334,8 +336,11 @@ export class MTeamAdapter implements PtAdapter {
       // 2) 默认排序头部（mallSingleFree 等不会出现在 discount 过滤结果里）
       const headBatch = await this.search(base);
       for (const t of [...freeBatch, ...headBatch]) accept(t);
-      // 3) VIP 期：按下载者数排序的头部（非 free 也能下，目标是上传最大化）
+      // 3) VIP 期（非 free 也能下，目标是上传最大化）：
+      //    最新发布的头部——刷流收益集中在发布后最初几小时（做种少、下载者涌入、发布者在线）；
+      //    再加按下载者数排序的头部（多为老种，靠 discover 的年龄/做种者过滤把死种挡掉）
       if (vipUntil) {
+        for (const t of await this.search({ ...base, sortField: "CREATED_DATE", sortDirection: "DESC" })) accept(t);
         for (const t of await this.search({ ...base, sortField: "LEECHERS", sortDirection: "DESC" })) accept(t);
       }
     }

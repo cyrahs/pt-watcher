@@ -65,11 +65,31 @@ async function seenBlocks(t: FreeTorrent, now: number): Promise<boolean> {
   return rows.length > 0;
 }
 
+type FilterSettings = Pick<Settings, "onlyTimeLimitedFree" | "minFreeHours" | "minSizeGB" | "maxSizeGB"> &
+  Partial<Pick<Settings, "minSeeders" | "maxTorrentAgeHours" | "vipMaxTorrentAgeHours">>;
+
+/** 发布至今的小时数；发布时间未知返回 null */
+export function torrentAgeHours(t: FreeTorrent, now = Date.now()): number | null {
+  if (!t.createdAt) return null;
+  return Math.max(0, (now - t.createdAt.getTime()) / 3600000);
+}
+
 export function passesFilters(
   t: FreeTorrent,
-  s: Pick<Settings, "onlyTimeLimitedFree" | "minFreeHours" | "minSizeGB" | "maxSizeGB">,
+  s: FilterSettings,
   now = Date.now(),
 ): { ok: boolean; reason?: string } {
+  const minSeeders = s.minSeeders ?? 0;
+  if (t.seeders < minSeeders) return { ok: false, reason: `做种者 ${t.seeders} < ${minSeeders}` };
+  const age = torrentAgeHours(t, now);
+  if (age !== null) {
+    if (s.maxTorrentAgeHours && age > s.maxTorrentAgeHours) {
+      return { ok: false, reason: `发布 ${age.toFixed(0)}h > ${s.maxTorrentAgeHours}h` };
+    }
+    if (t.vipOnly && s.vipMaxTorrentAgeHours && age > s.vipMaxTorrentAgeHours) {
+      return { ok: false, reason: `VIP 非 free 老种：发布 ${age.toFixed(0)}h > ${s.vipMaxTorrentAgeHours}h` };
+    }
+  }
   if (t.freeEndTime === null) {
     if (s.onlyTimeLimitedFree) return { ok: false, reason: "不限时 free（已配置只收限时）" };
   } else {
@@ -85,12 +105,17 @@ export function passesFilters(
 }
 
 /**
- * 入场排序（交接文稿 §10.1）：需求启发式为主（log1p(leechers/(seeders+1))，
- * 按 0.1 分桶保证可传递的确定性排序），同档内 free 截止时间升序作次级；
+ * 入场排序（交接文稿 §10.1）：需求启发式（log1p(leechers/(seeders+1))）× 新鲜度
+ * （0.5^(发布小时数 / ageHalfLifeHours)，发布时间未知按刚发布计；半衰期 0 = 不看年龄），
+ * 按 0.1 分桶保证可传递的确定性排序，同档内 free 截止时间升序作次级；
  * 不限时 free 不再被无条件排到最后（同档内排在有限期之后，但高需求档整体优先）。
  */
-export function rankCandidates(list: FreeTorrent[]): FreeTorrent[] {
-  const bucket = (t: FreeTorrent) => Math.round(demandHeuristic(t.leechers, t.seeders) * 10);
+export function rankCandidates(list: FreeTorrent[], now = Date.now(), ageHalfLifeHours = 0): FreeTorrent[] {
+  const freshness = (t: FreeTorrent) => {
+    const age = torrentAgeHours(t, now);
+    return ageHalfLifeHours > 0 && age !== null ? 0.5 ** (age / ageHalfLifeHours) : 1;
+  };
+  const bucket = (t: FreeTorrent) => Math.round(demandHeuristic(t.leechers, t.seeders) * freshness(t) * 10);
   return [...list].sort((a, b) => {
     const d = bucket(b) - bucket(a);
     if (d !== 0) return d;
@@ -253,7 +278,7 @@ async function evaluate(
     }
     candidates.push(t);
   }
-  const ranked = rankCandidates(candidates);
+  const ranked = rankCandidates(candidates, now, s.rankAgeHalfLifeHours);
 
   if (!additionAllowed) {
     const st = getDiskGuardState();

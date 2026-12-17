@@ -103,6 +103,7 @@ const GROUPS: { title: string; fields: FieldDef[]; test?: "mteam" | "qbit" }[] =
       { key: "vipMode", label: "模式：auto = 从 M-Team 账号资料检测；manual = 按下方截止时间；off = 只下 free", type: "text" },
       { key: "vipManualUntil", label: "manual 模式的 VIP 截止时间（ISO 8601，如 2026-12-26T04:49:24Z）", type: "text" },
       { key: "vipMinLeechers", label: "非 free 种子入选的最少下载者数", type: "number" },
+      { key: "vipMaxTorrentAgeHours", label: "非 free 种子的发布年龄上限（小时，0=不限；默认 72，挡掉只剩 0-1 个做种的老种）", type: "number" },
       { key: "vipDownloadToleranceGB", label: "熔断：VIP 期内站点下载量增长超过多少 GB 即自动关闭 VIP 模式", type: "number" },
     ],
   },
@@ -133,6 +134,9 @@ const GROUPS: { title: string; fields: FieldDef[]; test?: "mteam" | "qbit" }[] =
       { key: "minSizeGB", label: "最小体积（GB，0=不限）", type: "number" },
       { key: "maxSizeGB", label: "最大体积（GB，0=不限）", type: "number" },
       { key: "maxAddPerRun", label: "每轮最多添加数", type: "number" },
+      { key: "minSeeders", label: "最少做种者数（默认 1；0 做种的种子凑不齐完整副本，下不完也传不出）", type: "number" },
+      { key: "maxTorrentAgeHours", label: "发布年龄上限（小时，0=不限）", type: "number" },
+      { key: "rankAgeHalfLifeHours", label: "排序新鲜度半衰期（小时，默认 24；排序分 = 需求分 × 0.5^(发布小时数/半衰期)，0=不看年龄）", type: "number" },
     ],
   },
   {
@@ -153,6 +157,11 @@ const GROUPS: { title: string; fields: FieldDef[]; test?: "mteam" | "qbit" }[] =
       {
         key: "freeExpiredNoDataPurgeHours",
         label: "阻断后仍无数据的种子在 free 截止 N 小时后自动删除（0 = 不删；默认 24。这类种子可释放为 0，清理规划不会选中）",
+        type: "number",
+      },
+      {
+        key: "stalledDownloadPurgeHours",
+        label: "慢车清理：入场 N 小时仍未下完、且 N 小时内种子群没有完整副本即删除（0 = 关闭）",
         type: "number",
       },
     ],

@@ -19,6 +19,8 @@ export interface QbitTorrentInfo {
   state: string;
   /** 内容的绝对路径（多文件为根目录，单文件为文件本身） */
   content_path?: string;
+  /** 最后一次在种子群里看到完整副本的时间（unix 秒；从未见过为 0 或负数） */
+  seen_complete?: number;
 }
 
 export interface QbitCredentials {
