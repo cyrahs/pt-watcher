@@ -21,6 +21,8 @@ export interface QbitTorrentInfo {
   content_path?: string;
   /** 最后一次在种子群里看到完整副本的时间（unix 秒；从未见过为 0 或负数） */
   seen_complete?: number;
+  /** 下载完成时间（unix 秒；未完成为 0 或负数） */
+  completion_on?: number;
 }
 
 export interface QbitCredentials {
@@ -107,12 +109,13 @@ export class QbitClient {
 
   async addTorrentFile(
     file: Uint8Array,
-    opts: { filename: string; category: string; tags: string },
+    opts: { filename: string; category: string; tags: string; upLimitBytesPerSec?: number },
   ): Promise<void> {
     const fd = new FormData();
     fd.append("torrents", new Blob([file as BlobPart], { type: "application/x-bittorrent" }), opts.filename);
     fd.append("category", opts.category);
     fd.append("tags", opts.tags);
+    if (opts.upLimitBytesPerSec && opts.upLimitBytesPerSec > 0) fd.append("upLimit", String(opts.upLimitBytesPerSec));
     const res = await this.request("/torrents/add", { method: "POST", body: fd });
     const text = await res.text();
     if (text.trim() === "Fails.") throw new Error("qBittorrent torrents/add returned Fails.");

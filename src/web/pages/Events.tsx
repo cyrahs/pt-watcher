@@ -17,6 +17,7 @@ const TYPE_CLS: Record<string, string> = {
   cleaned: "bad",
   free_expired_purged: "bad",
   stalled_purged: "bad",
+  big_pack_evicted: "info",
   manual_delete: "bad",
   removed_external: "muted",
   discover_error: "bad",

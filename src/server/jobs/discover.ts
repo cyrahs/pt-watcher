@@ -66,12 +66,27 @@ async function seenBlocks(t: FreeTorrent, now: number): Promise<boolean> {
 }
 
 type FilterSettings = Pick<Settings, "onlyTimeLimitedFree" | "minFreeHours" | "minSizeGB" | "maxSizeGB"> &
-  Partial<Pick<Settings, "minSeeders" | "maxTorrentAgeHours" | "vipMaxTorrentAgeHours">>;
+  Partial<
+    Pick<
+      Settings,
+      "minSeeders" | "maxTorrentAgeHours" | "vipMaxTorrentAgeHours" | "bigPackMinGB" | "bigPackMinLeechers" | "bigPackMinSeeders"
+    >
+  >;
 
 /** 发布至今的小时数；发布时间未知返回 null */
 export function torrentAgeHours(t: FreeTorrent, now = Date.now()): number | null {
   if (!t.createdAt) return null;
   return Math.max(0, (now - t.createdAt.getTime()) / 3600000);
+}
+
+/** 单种上传上限（MB/s，十进制）→ qBittorrent upLimit（B/s）；0 = 不限，返回 undefined */
+export function perTorrentUpLimitBytes(mbps: number | undefined): number | undefined {
+  return mbps && mbps > 0 ? Math.round(mbps * 1e6) : undefined;
+}
+
+/** 体积达到大包门槛（minGB = 0 表示关闭大包规则） */
+export function isBigPack(sizeBytes: number, minGB: number | undefined): boolean {
+  return (minGB ?? 0) > 0 && sizeBytes >= (minGB ?? 0) * GB;
 }
 
 export function passesFilters(
@@ -101,6 +116,12 @@ export function passesFilters(
   const sizeGB = t.sizeBytes / GB;
   if (s.minSizeGB > 0 && sizeGB < s.minSizeGB) return { ok: false, reason: `太小 ${sizeGB.toFixed(1)}GB` };
   if (s.maxSizeGB > 0 && sizeGB > s.maxSizeGB) return { ok: false, reason: `太大 ${sizeGB.toFixed(1)}GB` };
+  if (isBigPack(t.sizeBytes, s.bigPackMinGB)) {
+    const minL = s.bigPackMinLeechers ?? 0;
+    const minS = s.bigPackMinSeeders ?? 0;
+    if (t.leechers < minL) return { ok: false, reason: `大包下载者 ${t.leechers} < ${minL}` };
+    if (t.seeders < minS) return { ok: false, reason: `大包做种者 ${t.seeders} < ${minS}` };
+  }
   return { ok: true };
 }
 
@@ -133,6 +154,17 @@ export interface AdmissionSelection {
   deferred: { t: FreeTorrent; rank: number }[];
   /** 超出每轮添加上限 */
   rankedOut: { t: FreeTorrent; rank: number }[];
+  /** 大包个数/总体积已到上限：留到在手的大包删掉后再加（不标记 seen） */
+  bigPackCapped: { t: FreeTorrent; rank: number }[];
+}
+
+/** 大包配额：在手（下载中 + 做种中）的受管大包个数与总体积，及其上限（0 = 不限） */
+export interface BigPackQuota {
+  minGB: number;
+  maxCount: number;
+  maxBytes: number;
+  count: number;
+  bytes: number;
 }
 
 /**
@@ -143,19 +175,55 @@ export function selectForAdmission(
   ranked: FreeTorrent[],
   budgetBytes: number,
   maxAdd: number,
+  bigPack?: BigPackQuota,
 ): AdmissionSelection {
-  const out: AdmissionSelection = { batch: [], deferred: [], rankedOut: [] };
+  const out: AdmissionSelection = { batch: [], deferred: [], rankedOut: [], bigPackCapped: [] };
   let remaining = budgetBytes;
+  let bigCount = bigPack?.count ?? 0;
+  let bigBytes = bigPack?.bytes ?? 0;
   ranked.forEach((t, i) => {
     const item = { t, rank: i + 1 };
+    const big = bigPack !== undefined && isBigPack(t.sizeBytes, bigPack.minGB);
     if (out.batch.length >= maxAdd) out.rankedOut.push(item);
     else if (t.sizeBytes > remaining) out.deferred.push(item);
-    else {
+    else if (
+      big &&
+      ((bigPack.maxCount > 0 && bigCount >= bigPack.maxCount) ||
+        (bigPack.maxBytes > 0 && bigBytes + t.sizeBytes > bigPack.maxBytes))
+    ) {
+      out.bigPackCapped.push(item);
+    } else {
       out.batch.push(item);
       remaining -= t.sizeBytes;
+      if (big) {
+        bigCount++;
+        bigBytes += t.sizeBytes;
+      }
     }
   });
   return out;
+}
+
+/** 在手的受管大包（watcher 添加、仍在下载或做种）个数与总体积 */
+async function currentBigPackQuota(s: Settings): Promise<BigPackQuota | undefined> {
+  if (s.bigPackMinGB <= 0) return undefined;
+  const rows = await db
+    .select({ sizeBytes: schema.torrents.sizeBytes })
+    .from(schema.torrents)
+    .where(
+      and(
+        eq(schema.torrents.addedByWatcher, true),
+        inArray(schema.torrents.state, ["downloading", "completed"]),
+      ),
+    );
+  const big = rows.filter((r) => isBigPack(r.sizeBytes, s.bigPackMinGB));
+  return {
+    minGB: s.bigPackMinGB,
+    maxCount: s.bigPackMaxActive,
+    maxBytes: s.bigPackMaxTotalGB * GB,
+    count: big.length,
+    bytes: big.reduce((sum, r) => sum + r.sizeBytes, 0),
+  };
 }
 
 /**
@@ -305,12 +373,20 @@ async function evaluate(
   if (ranked.length === 0) return;
 
   const budget = await getAdmissionBudget(now);
-  const { batch, deferred, rankedOut } = selectForAdmission(
+  const bigQuota = await currentBigPackQuota(s);
+  const { batch, deferred, rankedOut, bigPackCapped } = selectForAdmission(
     ranked,
     budget?.budgetBytes ?? 0,
     s.maxAddPerRun,
+    bigQuota,
   );
   rankedOut.forEach(({ t, rank }) => note(t, "ranked_out", { rank }));
+  bigPackCapped.forEach(({ t, rank }) =>
+    note(t, "deferred", {
+      reason: `big_pack_cap: 在手大包 ${bigQuota?.count ?? 0} 个 / ${((bigQuota?.bytes ?? 0) / GB).toFixed(0)}GB`,
+      rank,
+    }),
+  );
   if (deferred.length > 0) {
     const budgetGB = ((budget?.budgetBytes ?? 0) / GB).toFixed(1);
     deferred.forEach(({ t, rank }) =>
@@ -429,6 +505,7 @@ async function evaluate(
         filename: `${t.siteId}-${t.torrentId}.torrent`,
         category: s.incomingCategory,
         tags: s.watcherTag,
+        upLimitBytesPerSec: perTorrentUpLimitBytes(s.perTorrentUpLimitMBps),
       });
       await db.insert(schema.torrents).values({
         infoHash,

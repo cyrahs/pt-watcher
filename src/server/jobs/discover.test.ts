@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { contentRootIndex, passesFilters, rankCandidates, selectForAdmission } from "./discover";
+import { contentRootIndex, isBigPack, perTorrentUpLimitBytes, passesFilters, rankCandidates, selectForAdmission } from "./discover";
 import type { FreeTorrent } from "../pt/types";
 
 const GB = 1024 ** 3;
@@ -161,5 +161,53 @@ describe("selectForAdmission", () => {
     expect(r.batch).toEqual([]);
     expect(ids(r.deferred)).toEqual(["a", "b", "c"]);
     expect(r.rankedOut).toEqual([]);
+  });
+});
+
+describe("大包规则", () => {
+  const base = { onlyTimeLimitedFree: false, minFreeHours: 0, minSizeGB: 0, maxSizeGB: 0 };
+  const big = { ...base, bigPackMinGB: 30, bigPackMinLeechers: 50, bigPackMinSeeders: 5 };
+
+  test("门槛 0 = 关闭：大体积不受下载者/做种者下限约束", () => {
+    expect(isBigPack(100 * GB, 0)).toBe(false);
+    expect(passesFilters(torrent({ sizeBytes: 100 * GB, leechers: 1, seeders: 1 }), { ...big, bigPackMinGB: 0 }, NOW).ok).toBe(true);
+  });
+
+  test("大包需要足够的下载者和做种者；小种不受影响", () => {
+    expect(passesFilters(torrent({ sizeBytes: 40 * GB, leechers: 10, seeders: 20 }), big, NOW).ok).toBe(false);
+    expect(passesFilters(torrent({ sizeBytes: 40 * GB, leechers: 300, seeders: 2 }), big, NOW).ok).toBe(false);
+    expect(passesFilters(torrent({ sizeBytes: 40 * GB, leechers: 300, seeders: 20 }), big, NOW).ok).toBe(true);
+    expect(passesFilters(torrent({ sizeBytes: 10 * GB, leechers: 1, seeders: 1 }), big, NOW).ok).toBe(true);
+  });
+
+  test("在手大包个数到上限：大包进 bigPackCapped，小种照常入场", () => {
+    const list = [
+      torrent({ torrentId: "b1", sizeBytes: 40 * GB }),
+      torrent({ torrentId: "b2", sizeBytes: 40 * GB }),
+      torrent({ torrentId: "s1", sizeBytes: 5 * GB }),
+    ];
+    const quota = { minGB: 30, maxCount: 3, maxBytes: 0, count: 2, bytes: 80 * GB };
+    const r = selectForAdmission(list, 1000 * GB, 10, quota);
+    expect(r.batch.map((x) => x.t.torrentId)).toEqual(["b1", "s1"]);
+    expect(r.bigPackCapped.map((x) => x.t.torrentId)).toEqual(["b2"]);
+  });
+
+  test("大包总体积上限按本轮已选累计", () => {
+    const list = [
+      torrent({ torrentId: "b1", sizeBytes: 100 * GB }),
+      torrent({ torrentId: "b2", sizeBytes: 100 * GB }),
+    ];
+    const quota = { minGB: 30, maxCount: 0, maxBytes: 150 * GB, count: 0, bytes: 0 };
+    const r = selectForAdmission(list, 1000 * GB, 10, quota);
+    expect(r.batch.map((x) => x.t.torrentId)).toEqual(["b1"]);
+    expect(r.bigPackCapped.map((x) => x.t.torrentId)).toEqual(["b2"]);
+  });
+});
+
+describe("perTorrentUpLimitBytes", () => {
+  test("MB/s 换算为 B/s；0 或未设 = 不限", () => {
+    expect(perTorrentUpLimitBytes(110)).toBe(110_000_000);
+    expect(perTorrentUpLimitBytes(0)).toBeUndefined();
+    expect(perTorrentUpLimitBytes(undefined)).toBeUndefined();
   });
 });

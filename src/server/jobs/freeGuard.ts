@@ -1,4 +1,4 @@
-import { and, eq, isNotNull, lt } from "drizzle-orm";
+import { and, desc, eq, isNotNull, lt, lte } from "drizzle-orm";
 import { db, schema } from "../db";
 import { qbit } from "../qbit/client";
 import { getSettings, type Settings } from "../config";
@@ -7,6 +7,7 @@ import { logEvent } from "../services/events";
 import { blockDownload } from "../services/downloadControl";
 import { reclaimableBytes } from "./diskGuard";
 import { whereStillActive } from "./reconcile";
+import { isBigPack } from "./discover";
 import { vipGuard } from "../services/vipGuard";
 
 /**
@@ -136,6 +137,111 @@ export async function freeGuard(): Promise<void> {
 
   await purgeNoData(s, Date.now());
   await purgeStalled(s, Date.now());
+  await evictBigPacks(s, Date.now());
+}
+
+export type BigPackEvictReason = "upload_cap" | "max_seed" | "slow";
+
+const BIG_PACK_REASON_TEXT: Record<BigPackEvictReason, string> = {
+  upload_cap: "上传已达体积上限倍数（盒子计入上限）",
+  max_seed: "做种时长到上限",
+  slow: "热度已过，上传速率低于下限",
+};
+
+/**
+ * 大包删种判定（只看已下完的）：
+ * 上传 ≥ 体积 × capRatio → upload_cap；做种满 maxSeedHours → max_seed；
+ * 做种满 evictAfterHours 且窗口平均上传 < minUpMBps → slow（windowRate 为 null = 还没有够老的快照，不判）。
+ */
+export function bigPackEvictReason(
+  t: { sizeBytes: number; uploaded: number; completionOn: number },
+  windowRateBps: number | null,
+  now: number,
+  s: Pick<
+    Settings,
+    "bigPackEvictAfterHours" | "bigPackEvictMinUpMBps" | "bigPackMaxSeedHours" | "bigPackUploadCapRatio"
+  >,
+): BigPackEvictReason | null {
+  if (!(t.completionOn > 0)) return null;
+  const seedHours = (now - t.completionOn * 1000) / 3600000;
+  if (seedHours < 0) return null;
+  if (s.bigPackUploadCapRatio > 0 && t.uploaded >= t.sizeBytes * s.bigPackUploadCapRatio) return "upload_cap";
+  if (s.bigPackMaxSeedHours > 0 && seedHours >= s.bigPackMaxSeedHours) return "max_seed";
+  if (
+    s.bigPackEvictMinUpMBps > 0 &&
+    seedHours >= s.bigPackEvictAfterHours &&
+    windowRateBps !== null &&
+    windowRateBps < s.bigPackEvictMinUpMBps * 1e6
+  ) {
+    return "slow";
+  }
+  return null;
+}
+
+/** 窗口平均上传速率：用至少 windowHours 之前的最近一条种子快照差分；没有够老的快照返回 null */
+async function windowUploadRate(torrentId: number, uploadedNow: number, now: number, windowHours: number) {
+  const [snap] = await db
+    .select({ ts: schema.torrentSnapshots.ts, up: schema.torrentSnapshots.totalUploadedBytes })
+    .from(schema.torrentSnapshots)
+    .where(
+      and(
+        eq(schema.torrentSnapshots.torrentId, torrentId),
+        lte(schema.torrentSnapshots.ts, new Date(now - windowHours * 3600 * 1000)),
+      ),
+    )
+    .orderBy(desc(schema.torrentSnapshots.ts))
+    .limit(1);
+  if (!snap) return null;
+  const dtSec = (now - snap.ts.getTime()) / 1000;
+  const delta = uploadedNow - snap.up;
+  if (dtSec <= 0 || delta < 0) return null;
+  return delta / dtSec;
+}
+
+/** 大包按热度删种：蹭完首发热度就删，把 Box 空间和读写让给下一个热门大包 */
+async function evictBigPacks(s: Settings, now: number): Promise<void> {
+  if (s.bigPackMinGB <= 0) return;
+  const rows = (
+    await db
+      .select()
+      .from(schema.torrents)
+      .where(and(eq(schema.torrents.state, "completed"), eq(schema.torrents.addedByWatcher, true)))
+  ).filter((r) => isBigPack(r.sizeBytes, s.bigPackMinGB));
+  if (rows.length === 0) return;
+  const info = new Map((await qbit.torrentsInfo({ hashes: rows.map((r) => r.infoHash) })).map((q) => [q.hash, q]));
+  for (const row of rows) {
+    const q = info.get(row.infoHash);
+    if (!q || q.progress < 1) continue;
+    const t = { sizeBytes: q.size || row.sizeBytes, uploaded: q.uploaded, completionOn: q.completion_on ?? 0 };
+    const rate = await windowUploadRate(row.id, q.uploaded, now, s.bigPackEvictWindowHours);
+    const reason = bigPackEvictReason(t, rate, now, s);
+    if (!reason) continue;
+    try {
+      await qbit.deleteTorrents([row.infoHash], true);
+    } catch (e) {
+      await logEvent("free_guard_error", `删除大包失败: ${row.name}: ${String(e)}`, { torrentRef: row.infoHash });
+      continue;
+    }
+    await db
+      .update(schema.torrents)
+      .set({ state: "deleted_by_cleanup", deletedAt: new Date(now) })
+      .where(whereStillActive(row.id));
+    const seedHours = (now - t.completionOn * 1000) / 3600000;
+    await logEvent(
+      "big_pack_evicted",
+      `${BIG_PACK_REASON_TEXT[reason]}，已删除大包（做种 ${seedHours.toFixed(1)}h，上传 ${(t.uploaded / 1e9).toFixed(1)}GB = 体积 ${(t.uploaded / t.sizeBytes).toFixed(2)} 倍${rate !== null ? `，近窗口 ${(rate / 1e6).toFixed(2)}MB/s` : ""}）: ${row.name}`,
+      {
+        torrentRef: row.infoHash,
+        payload: {
+          reason,
+          sizeBytes: t.sizeBytes,
+          uploadedBytes: t.uploaded,
+          seedHours: Math.round(seedHours * 10) / 10,
+          windowRateBps: rate,
+        },
+      },
+    );
+  }
 }
 
 /**

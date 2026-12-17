@@ -112,6 +112,37 @@ export const settingsSchema = z.object({
    */
   stalledDownloadPurgeHours: z.number().nonnegative().default(0),
 
+  /**
+   * 新加种子的单种上传上限（MB/s，十进制）；0 = 不限。
+   * M-Team 规定单种上传最高 1 Gbps（125 MB/s）；盒子设 110 留余量。只对 pt-watcher 添加的种子生效
+   */
+  perTorrentUpLimitMBps: z.number().nonnegative().default(0),
+
+  // 大包（盒子刷流蹭热门大包的车；bigPackMinGB = 0 关闭整组规则）
+  /** 体积 ≥ N GB 的候选/种子按大包处理；0 = 关闭大包规则（下面各项都不生效） */
+  bigPackMinGB: z.number().nonnegative().default(0),
+  /** 大包入场：站点列表里下载者数下限（热门才值得下几十上百 GB） */
+  bigPackMinLeechers: z.number().int().nonnegative().default(50),
+  /** 大包入场：做种者数下限（只有一两个做种的巨包要下很久，错过热度窗口） */
+  bigPackMinSeeders: z.number().int().nonnegative().default(5),
+  /** 同时在手的受管大包个数上限（下载中 + 做种中）；0 = 不限 */
+  bigPackMaxActive: z.number().int().nonnegative().default(3),
+  /** 同时在手的受管大包总体积上限（GB）；0 = 不限 */
+  bigPackMaxTotalGB: z.number().nonnegative().default(1500),
+  /** 大包下完后至少做种 N 小时，之后才按上传速率删除 */
+  bigPackEvictAfterHours: z.number().nonnegative().default(6),
+  /** 大包做种速率下限（MB/s，十进制）：最近窗口内平均上传低于此值即删除（连同数据）；0 = 不按速率删 */
+  bigPackEvictMinUpMBps: z.number().nonnegative().default(1),
+  /** 速率窗口（小时）：用至少 N 小时前的那条种子快照算平均上传速率 */
+  bigPackEvictWindowHours: z.number().positive().default(1),
+  /** 大包下完后最长做种小时数，到时删除；0 = 不限 */
+  bigPackMaxSeedHours: z.number().nonnegative().default(48),
+  /**
+   * 上传达到体积 N 倍即删除；0 = 不限。
+   * M-Team 对盒子 IP：发布 72 小时内的种子，计入的上传最多为体积 3 倍，再传也不算
+   */
+  bigPackUploadCapRatio: z.number().nonnegative().default(3),
+
   // 价值估计
   /** 统一预测窗口（秒），默认 24h；候选间必须一致 */
   predictionHorizonSec: z.number().positive().default(86400),
