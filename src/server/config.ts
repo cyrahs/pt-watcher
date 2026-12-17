@@ -60,6 +60,23 @@ export const settingsSchema = z.object({
   minSizeGB: z.number().nonnegative().default(0),
   maxSizeGB: z.number().nonnegative().default(200),
   maxAddPerRun: z.number().int().positive().default(10),
+  /**
+   * 最少做种者数（站点列表里的 seeders）。0 做种 = 没有完整来源，下载者只能互相交换已有分片，
+   * 可用度常年 < 1，入场后既下不完也几乎没有上传（盒子刷流的常规过滤：至少 1 个做种）
+   */
+  minSeeders: z.number().int().nonnegative().default(1),
+  /** 只收发布不超过 N 小时的种子；0 = 不限。上传集中在发布后最初几小时到两天 */
+  maxTorrentAgeHours: z.number().nonnegative().default(0),
+  /**
+   * VIP 期非 free 候选的发布年龄上限（小时）；0 = 不限。
+   * 按下载者数排序的头部多是多年老种：只剩 0-1 个慢速做种、上百人卡在同样缺的分片上，入场后上传接近 0
+   */
+  vipMaxTorrentAgeHours: z.number().nonnegative().default(72),
+  /**
+   * 入场排序的新鲜度半衰期（小时）：排序分 = 需求分 × 0.5^(发布小时数 / 半衰期)；0 = 不看年龄（旧行为）。
+   * 依据家里 9-10 月数据：每 GB 每小时上传 0-6h 18 MB、6-24h 4.8、1-2 天 2.4、2-3 天 0.8、3 天以上 < 0.1
+   */
+  rankAgeHalfLifeHours: z.number().nonnegative().default(24),
   searchModes: z.array(z.string()).default(["normal"]),
 
   // 空间（阈值触发、零预留：仅当实测剩余空间低于阈值时才允许清理）
@@ -88,6 +105,12 @@ export const settingsSchema = z.object({
    * 超过 N 小时自动删除；0 = 不删。删除后为终态，再次 free 时由 discover 按新周期正常重新入场。
    */
   freeExpiredNoDataPurgeHours: z.number().nonnegative().default(24),
+  /**
+   * 「慢车」清理：pt-watcher 添加的种子入场超过 N 小时仍未下完，且这 N 小时内种子群里没出现过完整副本
+   * （qBittorrent seen_complete），即删除（连同数据）；0 = 关闭。
+   * 这类种子下不完，手里的分片别人也都有，几乎不产生上传，却长期占连接和下载槽
+   */
+  stalledDownloadPurgeHours: z.number().nonnegative().default(0),
 
   // 价值估计
   /** 统一预测窗口（秒），默认 24h；候选间必须一致 */

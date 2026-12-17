@@ -9,6 +9,8 @@ export interface FreeTorrent {
   leechers: number;
   snatched: number;
   category?: string;
+  /** 站点发布时间；未知为 null/undefined（不参与年龄过滤，排序按新种对待） */
+  createdAt?: Date | null;
   /** 站点上不是 free，只因账号处于不计下载量的 VIP 期而入选（freeEndTime = VIP 到期时间） */
   vipOnly?: boolean;
 }
