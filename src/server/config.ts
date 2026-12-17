@@ -77,6 +77,13 @@ export const settingsSchema = z.object({
    * 依据家里 9-10 月数据：每 GB 每小时上传 0-6h 18 MB、6-24h 4.8、1-2 天 2.4、2-3 天 0.8、3 天以上 < 0.1
    */
   rankAgeHalfLifeHours: z.number().nonnegative().default(24),
+  /**
+   * 入场排序的下载速度因子：排序分再乘 min(1, 做种者数 / N)；0 = 关闭。
+   * 只看需求比 leechers/(seeders+1) 会偏爱 1 个做种、几十人排队的种：站点做种者多是家宽，
+   * 单个做种者给我们的速度常在 300 KB/s 以下（2026-12-17 实测 839 做种的热门 free 种峰值 5.6 MB/s），
+   * 做种者太少就下不完、手里没有别人缺的分片，也就传不出
+   */
+  rankSeedersForFullScore: z.number().nonnegative().default(5),
   searchModes: z.array(z.string()).default(["normal"]),
 
   // 空间（阈值触发、零预留：仅当实测剩余空间低于阈值时才允许清理）

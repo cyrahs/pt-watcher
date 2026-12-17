@@ -105,3 +105,4 @@ legacy `ageHalfLifeDays` 未改公式（真实半衰期 = 14·ln2 ≈ 9.7 天）
   - VIP 期加一路 `CREATED_DATE DESC` 搜索（最新发布的非 free 种）。
   - 慢车清理 `stalledDownloadPurgeHours`（默认 0 = 关闭）：pt-watcher 添加的种子入场超过 N 小时仍未下完，且 N 小时内 qBittorrent 没见过完整副本（`seen_complete`），连同数据删除，事件 `stalled_purged`。
 - **部署注意。** 新键在旧配置 JSON 里缺失时取默认值，所以 `minSeeders=1`、`vipMaxTorrentAgeHours=72`、`rankAgeHalfLifeHours=24` 升级后立即生效；慢车清理需要显式打开。
+- **下载速度因子（2026-12-17 补充）。** 实测 VPS 侧不是瓶颈：外网下载 370–700 MB/s，sshfs 随机 16K 写 200 MB/s，CPU 空闲约一半。一个 839 做种的热门 free 种峰值只有 5.6 MB/s，连上的 120 个做种者里只有 5 个单连接超过 100 KB/s：站点做种者以家宽为主。需求比 `leechers/(seeders+1)` 偏爱 1 个做种、几十人排队的种，这类种下不完，也就传不出。排序分再乘 `min(1, seeders / rankSeedersForFullScore)`（默认 5，0 = 关闭）。

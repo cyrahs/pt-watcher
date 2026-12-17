@@ -136,6 +136,7 @@ const GROUPS: { title: string; fields: FieldDef[]; test?: "mteam" | "qbit" }[] =
       { key: "maxAddPerRun", label: "每轮最多添加数", type: "number" },
       { key: "minSeeders", label: "最少做种者数（默认 1；0 做种的种子凑不齐完整副本，下不完也传不出）", type: "number" },
       { key: "maxTorrentAgeHours", label: "发布年龄上限（小时，0=不限）", type: "number" },
+      { key: "rankSeedersForFullScore", label: "排序下载速度因子：做种者达到 N 个才拿满分（默认 5；分数 × min(1, 做种者/N)，0=关闭）", type: "number" },
       { key: "rankAgeHalfLifeHours", label: "排序新鲜度半衰期（小时，默认 24；排序分 = 需求分 × 0.5^(发布小时数/半衰期)，0=不看年龄）", type: "number" },
     ],
   },

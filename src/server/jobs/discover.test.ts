@@ -76,6 +76,13 @@ describe("passesFilters：做种者与发布年龄（盒子刷流选种）", () 
 });
 
 describe("rankCandidates", () => {
+  test("下载速度因子：1 个做种、几十人排队的种排在做种充足的种之后；N=0 时为旧行为", () => {
+    const thin = torrent({ torrentId: "thin", leechers: 60, seeders: 1 });
+    const healthy = torrent({ torrentId: "healthy", leechers: 40, seeders: 6 });
+    expect(rankCandidates([thin, healthy], NOW, 0, 5).map((t) => t.torrentId)).toEqual(["healthy", "thin"]);
+    expect(rankCandidates([healthy, thin], NOW, 0, 0).map((t) => t.torrentId)).toEqual(["thin", "healthy"]);
+  });
+
   test("新鲜度：同样需求下新种排在老种之前；半衰期 0 时不看年龄", () => {
     const H = 3600_000;
     const fresh = torrent({ torrentId: "fresh", leechers: 30, seeders: 3, createdAt: new Date(NOW - 1 * H) });

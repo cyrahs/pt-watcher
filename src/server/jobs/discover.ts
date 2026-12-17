@@ -105,17 +105,26 @@ export function passesFilters(
 }
 
 /**
- * 入场排序（交接文稿 §10.1）：需求启发式（log1p(leechers/(seeders+1))）× 新鲜度
+ * 入场排序（交接文稿 §10.1）：需求启发式（log1p(leechers/(seeders+1))）× 下载速度因子
+ * （min(1, seeders / seedersForFullScore)，0 = 关闭）× 新鲜度
  * （0.5^(发布小时数 / ageHalfLifeHours)，发布时间未知按刚发布计；半衰期 0 = 不看年龄），
  * 按 0.1 分桶保证可传递的确定性排序，同档内 free 截止时间升序作次级；
  * 不限时 free 不再被无条件排到最后（同档内排在有限期之后，但高需求档整体优先）。
  */
-export function rankCandidates(list: FreeTorrent[], now = Date.now(), ageHalfLifeHours = 0): FreeTorrent[] {
+export function rankCandidates(
+  list: FreeTorrent[],
+  now = Date.now(),
+  ageHalfLifeHours = 0,
+  seedersForFullScore = 0,
+): FreeTorrent[] {
+  const seedFactor = (t: FreeTorrent) =>
+    seedersForFullScore > 0 ? Math.min(1, Math.max(0, t.seeders) / seedersForFullScore) : 1;
   const freshness = (t: FreeTorrent) => {
     const age = torrentAgeHours(t, now);
     return ageHalfLifeHours > 0 && age !== null ? 0.5 ** (age / ageHalfLifeHours) : 1;
   };
-  const bucket = (t: FreeTorrent) => Math.round(demandHeuristic(t.leechers, t.seeders) * freshness(t) * 10);
+  const bucket = (t: FreeTorrent) =>
+    Math.round(demandHeuristic(t.leechers, t.seeders) * freshness(t) * seedFactor(t) * 10);
   return [...list].sort((a, b) => {
     const d = bucket(b) - bucket(a);
     if (d !== 0) return d;
@@ -278,7 +287,7 @@ async function evaluate(
     }
     candidates.push(t);
   }
-  const ranked = rankCandidates(candidates, now, s.rankAgeHalfLifeHours);
+  const ranked = rankCandidates(candidates, now, s.rankAgeHalfLifeHours, s.rankSeedersForFullScore);
 
   if (!additionAllowed) {
     const st = getDiskGuardState();
