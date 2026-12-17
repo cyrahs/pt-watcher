@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { contentRootIndex, isBigPack, passesFilters, rankCandidates, selectForAdmission } from "./discover";
+import { contentRootIndex, isBigPack, perTorrentUpLimitBytes, passesFilters, rankCandidates, selectForAdmission } from "./discover";
 import type { FreeTorrent } from "../pt/types";
 
 const GB = 1024 ** 3;
@@ -201,5 +201,13 @@ describe("大包规则", () => {
     const r = selectForAdmission(list, 1000 * GB, 10, quota);
     expect(r.batch.map((x) => x.t.torrentId)).toEqual(["b1"]);
     expect(r.bigPackCapped.map((x) => x.t.torrentId)).toEqual(["b2"]);
+  });
+});
+
+describe("perTorrentUpLimitBytes", () => {
+  test("MB/s 换算为 B/s；0 或未设 = 不限", () => {
+    expect(perTorrentUpLimitBytes(110)).toBe(110_000_000);
+    expect(perTorrentUpLimitBytes(0)).toBeUndefined();
+    expect(perTorrentUpLimitBytes(undefined)).toBeUndefined();
   });
 });

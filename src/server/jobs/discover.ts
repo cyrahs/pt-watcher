@@ -79,6 +79,11 @@ export function torrentAgeHours(t: FreeTorrent, now = Date.now()): number | null
   return Math.max(0, (now - t.createdAt.getTime()) / 3600000);
 }
 
+/** 单种上传上限（MB/s，十进制）→ qBittorrent upLimit（B/s）；0 = 不限，返回 undefined */
+export function perTorrentUpLimitBytes(mbps: number | undefined): number | undefined {
+  return mbps && mbps > 0 ? Math.round(mbps * 1e6) : undefined;
+}
+
 /** 体积达到大包门槛（minGB = 0 表示关闭大包规则） */
 export function isBigPack(sizeBytes: number, minGB: number | undefined): boolean {
   return (minGB ?? 0) > 0 && sizeBytes >= (minGB ?? 0) * GB;
@@ -500,6 +505,7 @@ async function evaluate(
         filename: `${t.siteId}-${t.torrentId}.torrent`,
         category: s.incomingCategory,
         tags: s.watcherTag,
+        upLimitBytesPerSec: perTorrentUpLimitBytes(s.perTorrentUpLimitMBps),
       });
       await db.insert(schema.torrents).values({
         infoHash,

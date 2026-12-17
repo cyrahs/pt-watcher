@@ -112,6 +112,12 @@ export const settingsSchema = z.object({
    */
   stalledDownloadPurgeHours: z.number().nonnegative().default(0),
 
+  /**
+   * 新加种子的单种上传上限（MB/s，十进制）；0 = 不限。
+   * M-Team 规定单种上传最高 1 Gbps（125 MB/s）；盒子设 110 留余量。只对 pt-watcher 添加的种子生效
+   */
+  perTorrentUpLimitMBps: z.number().nonnegative().default(0),
+
   // 大包（盒子刷流蹭热门大包的车；bigPackMinGB = 0 关闭整组规则）
   /** 体积 ≥ N GB 的候选/种子按大包处理；0 = 关闭大包规则（下面各项都不生效） */
   bigPackMinGB: z.number().nonnegative().default(0),

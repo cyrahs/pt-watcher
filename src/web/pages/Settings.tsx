@@ -134,6 +134,7 @@ const GROUPS: { title: string; fields: FieldDef[]; test?: "mteam" | "qbit" }[] =
       { key: "minSizeGB", label: "最小体积（GB，0=不限）", type: "number" },
       { key: "maxSizeGB", label: "最大体积（GB，0=不限）", type: "number" },
       { key: "maxAddPerRun", label: "每轮最多添加数", type: "number" },
+      { key: "perTorrentUpLimitMBps", label: "新加种子单种上传上限（MB/s，0 = 不限；M-Team 单种最高 1 Gbps = 125 MB/s）", type: "number" },
       { key: "minSeeders", label: "最少做种者数（默认 1；0 做种的种子凑不齐完整副本，下不完也传不出）", type: "number" },
       { key: "maxTorrentAgeHours", label: "发布年龄上限（小时，0=不限）", type: "number" },
       { key: "rankAgeHalfLifeHours", label: "排序新鲜度半衰期（小时，默认 24；排序分 = 需求分 × 0.5^(发布小时数/半衰期)，0=不看年龄）", type: "number" },

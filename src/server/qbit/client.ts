@@ -109,12 +109,13 @@ export class QbitClient {
 
   async addTorrentFile(
     file: Uint8Array,
-    opts: { filename: string; category: string; tags: string },
+    opts: { filename: string; category: string; tags: string; upLimitBytesPerSec?: number },
   ): Promise<void> {
     const fd = new FormData();
     fd.append("torrents", new Blob([file as BlobPart], { type: "application/x-bittorrent" }), opts.filename);
     fd.append("category", opts.category);
     fd.append("tags", opts.tags);
+    if (opts.upLimitBytesPerSec && opts.upLimitBytesPerSec > 0) fd.append("upLimit", String(opts.upLimitBytesPerSec));
     const res = await this.request("/torrents/add", { method: "POST", body: fd });
     const text = await res.text();
     if (text.trim() === "Fails.") throw new Error("qBittorrent torrents/add returned Fails.");

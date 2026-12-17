@@ -119,3 +119,5 @@ legacy `ageHalfLifeDays` 未改公式（真实半衰期 = 14·ln2 ≈ 9.7 天）
   72 小时内最多计 3 倍）→ 删；做种满 `bigPackMaxSeedHours` → 删；做种满 `bigPackEvictAfterHours` 后，用至少
   `bigPackEvictWindowHours` 之前的种子快照差分出的平均上传 < `bigPackEvictMinUpMBps` → 删。没有够老的快照时不按速率判。
   事件 `big_pack_evicted`。
+- 单种上传上限 `perTorrentUpLimitMBps`（默认 0 = 不限）：添加种子时以 qBittorrent `upLimit` 写入。M-Team 规定单种上传
+  最高 1 Gbps（wiki seedbox-rules），盒子设 110 MB/s。只作用于 pt-watcher 添加的种子；手动添加的需自己设。
