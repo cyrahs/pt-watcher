@@ -121,3 +121,12 @@ legacy `ageHalfLifeDays` 未改公式（真实半衰期 = 14·ln2 ≈ 9.7 天）
   事件 `big_pack_evicted`。
 - 单种上传上限 `perTorrentUpLimitMBps`（默认 0 = 不限）：添加种子时以 qBittorrent `upLimit` 写入。M-Team 规定单种上传
   最高 1 Gbps（wiki seedbox-rules），盒子设 110 MB/s。只作用于 pt-watcher 添加的种子；手动添加的需自己设。
+
+## 11. 站点限流：不重试，冷却 30 分钟（2026-12-19）
+
+盒子实例加了电影/剧集分类后，每轮 discover 要搜 2 个 mode × 4 次，失败时每次再重试 2 次，每 10 分钟一轮。
+2026-12-18 14:18Z 起 M-Team 对 `/torrent/search` 一直返回「請求過於頻繁」，到 12-19 05Z 只零星成功过几次，新种基本停了。
+
+- 返回「請求過於頻繁」（或 HTTP 429）时不再重试，进入 30 分钟冷却；冷却期内所有 M-Team 请求直接失败、不打站点。冷却记在类上，改设置重建 adapter 不会清零。
+- VIP 期每个 mode 少搜一次：最新发布头部已包含最新的 free 种，不再单独搜 `discount=FREE`（非 VIP 期照旧）。每轮从 8 次降到 6 次。
+- 盒子实例同时把 `discoverIntervalSec` 从 600 调到 1800。

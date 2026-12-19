@@ -1,5 +1,13 @@
-import { describe, expect, test } from "bun:test";
-import { effectiveFreeEnd, NO_DOWNLOAD_AUTHORITY, parseMtTime, vipWindowFromProfile, withVipWindow } from "./mteam";
+import { afterEach, describe, expect, test } from "bun:test";
+import {
+  effectiveFreeEnd,
+  isRateLimitMessage,
+  MTeamAdapter,
+  NO_DOWNLOAD_AUTHORITY,
+  parseMtTime,
+  vipWindowFromProfile,
+  withVipWindow,
+} from "./mteam";
 
 describe("parseMtTime", () => {
   test("parses UTC+8 timestamps", () => {
@@ -84,5 +92,48 @@ describe("withVipWindow", () => {
     expect(withVipWindow(early, vip)).toEqual({ end: vip, vipOnly: false });
     expect(withVipWindow(late, vip)).toEqual({ end: late, vipOnly: false });
     expect(withVipWindow(null, vip)).toEqual({ end: null, vipOnly: false });
+  });
+});
+
+describe("rate limit", () => {
+  const realFetch = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+    MTeamAdapter.rateLimitedUntil = 0;
+  });
+
+  test("isRateLimitMessage recognises the site's wording", () => {
+    expect(isRateLimitMessage("請求過於頻繁")).toBe(true);
+    expect(isRateLimitMessage("请求过于频繁")).toBe(true);
+    expect(isRateLimitMessage("Too Many Requests")).toBe(true);
+    expect(isRateLimitMessage("key 無效")).toBe(false);
+  });
+
+  test("no retry on 請求過於頻繁, then a cooldown that skips the site", async () => {
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls++;
+      return new Response(JSON.stringify({ code: "1", message: "請求過於頻繁" }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const a = new MTeamAdapter({ apiKey: "k", categories: [] });
+    await expect(a.listCategories()).rejects.toThrow("請求過於頻繁");
+    expect(calls).toBe(1);
+    expect(MTeamAdapter.rateLimitedUntil).toBeGreaterThan(Date.now());
+    // a new adapter (settings change) still honours the cooldown
+    const b = new MTeamAdapter({ apiKey: "k", categories: [] });
+    await expect(b.listCategories()).rejects.toThrow("rate limited until");
+    expect(calls).toBe(1);
+  });
+
+  test("HTTP 429 also starts the cooldown", async () => {
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls++;
+      return new Response("", { status: 429, statusText: "Too Many Requests" });
+    }) as unknown as typeof fetch;
+    const a = new MTeamAdapter({ apiKey: "k", categories: [] });
+    await expect(a.listCategories()).rejects.toThrow("429");
+    expect(calls).toBe(1);
+    expect(MTeamAdapter.rateLimitedUntil).toBeGreaterThan(Date.now());
   });
 });
