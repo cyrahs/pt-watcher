@@ -127,6 +127,16 @@ export function withVipWindow(
   return { end: siteFreeEnd.getTime() >= vipUntil.getTime() ? siteFreeEnd : vipUntil, vipOnly: false };
 }
 
+/** 站点限流后的冷却时长：期间不再发任何请求（重试会延长封禁） */
+export const RATE_LIMIT_COOLDOWN_MS = 30 * 60_000;
+
+/** M-Team 限流提示（繁/简），以及常见英文写法 */
+export function isRateLimitMessage(msg: string): boolean {
+  return /請求過於頻繁|请求过于频繁|too many requests|rate limit/i.test(msg);
+}
+
+class RateLimitedError extends Error {}
+
 export class MTeamAdapter implements PtAdapter {
   readonly siteId = "mteam";
   private baseUrl: string;
@@ -135,6 +145,11 @@ export class MTeamAdapter implements PtAdapter {
   private categories: string[];
   private pageSize: number;
   private lastRequestAt = 0;
+  /**
+   * 站点返回「請求過於頻繁」后的冷却截止（ms）；冷却期内直接失败，不再打站点。
+   * 放在类上：改设置会重建 adapter，冷却不能因此清零。
+   */
+  static rateLimitedUntil = 0;
   private categoryCache: { at: number; list: PtCategory[] } | null = null;
   private profileCache: { at: number; data: MtMemberProfile | null } | null = null;
   private vip: VipOptions;
@@ -160,6 +175,11 @@ export class MTeamAdapter implements PtAdapter {
   }
 
   private async request<T>(path: string, init: RequestInit, retries = 2): Promise<T> {
+    if (Date.now() < MTeamAdapter.rateLimitedUntil) {
+      throw new Error(
+        `mteam ${path} skipped: rate limited until ${new Date(MTeamAdapter.rateLimitedUntil).toISOString()}`,
+      );
+    }
     let lastError: unknown;
     for (let attempt = 0; attempt <= retries; attempt++) {
       await this.throttle();
@@ -168,12 +188,21 @@ export class MTeamAdapter implements PtAdapter {
           ...init,
           headers: { ...this.authHeaders(), ...(init.headers as Record<string, string>) },
         });
+        if (res.status === 429) throw new RateLimitedError(`HTTP 429 ${res.statusText}`);
         if (!res.ok) throw new Error(`HTTP ${res.status} ${res.statusText}`);
         const data = (await res.json()) as { code?: string | number; message?: string; data?: T };
-        if (String(data.code) !== "0") throw new Error(data.message || `mteam code=${data.code}`);
+        if (String(data.code) !== "0") {
+          const msg = data.message || `mteam code=${data.code}`;
+          throw isRateLimitMessage(msg) ? new RateLimitedError(msg) : new Error(msg);
+        }
         return data.data as T;
       } catch (e) {
         lastError = e;
+        // 限流时重试只会延长封禁：进入冷却，冷却期内所有请求直接失败
+        if (e instanceof RateLimitedError) {
+          MTeamAdapter.rateLimitedUntil = Date.now() + RATE_LIMIT_COOLDOWN_MS;
+          break;
+        }
         // 递增退避：站点偶发认证/网关抖动通常几秒内恢复，间隔太短两次都会撞上
         if (attempt < retries) await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
       }
@@ -326,22 +355,24 @@ export class MTeamAdapter implements PtAdapter {
         pageNumber: 1,
         pageSize: this.pageSize,
       };
-      // 1) discount=FREE 过滤搜索
-      const freeBatch = await this.search({
-        ...base,
-        discount: "FREE",
-        sortDirection: "DESC",
-        sortField: "CREATED_DATE",
-      });
-      // 2) 默认排序头部（mallSingleFree 等不会出现在 discount 过滤结果里）
-      const headBatch = await this.search(base);
-      for (const t of [...freeBatch, ...headBatch]) accept(t);
-      // 3) VIP 期（非 free 也能下，目标是上传最大化）：
-      //    最新发布的头部——刷流收益集中在发布后最初几小时（做种少、下载者涌入、发布者在线）；
-      //    再加按下载者数排序的头部（多为老种，靠 discover 的年龄/做种者过滤把死种挡掉）
+      // 1) 默认排序头部（mallSingleFree 等不会出现在 discount 过滤结果里）
+      for (const t of await this.search(base)) accept(t);
       if (vipUntil) {
+        // 2) VIP 期（非 free 也能下，目标是上传最大化）：
+        //    最新发布的头部——刷流收益集中在发布后最初几小时（做种少、下载者涌入、发布者在线）；
+        //    它已包含最新的 free 种，所以不再单独搜 discount=FREE（少一次请求，站点会限流）。
+        //    再加按下载者数排序的头部（多为老种，靠 discover 的年龄/做种者过滤把死种挡掉）
         for (const t of await this.search({ ...base, sortField: "CREATED_DATE", sortDirection: "DESC" })) accept(t);
         for (const t of await this.search({ ...base, sortField: "LEECHERS", sortDirection: "DESC" })) accept(t);
+      } else {
+        // 2) 非 VIP：discount=FREE 过滤搜索，按发布时间倒序
+        const freeBatch = await this.search({
+          ...base,
+          discount: "FREE",
+          sortDirection: "DESC",
+          sortField: "CREATED_DATE",
+        });
+        for (const t of freeBatch) accept(t);
       }
     }
     return [...results.values()];
